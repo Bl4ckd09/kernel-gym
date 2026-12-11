@@ -116,6 +116,19 @@ kernels and even the flash-attention pair, cold model output is at or near hand-
 earlier runs Opus *beat* the reference on RoPE, LayerNorm backward, and FlashAttention
 backward — the models aren't just reproducing textbook kernels, they're finding wins.
 
+### A10 results charts
+
+![Cold eval leaderboard with GPA and cases passed for each writer](docs/images/kernel-gym-a10-leaderboard-chart.png)
+
+![Speed relative to the baseline for four A10 kernel cases](docs/images/kernel-gym-a10-speed.png)
+
+<details>
+<summary>Grade breakdown by writer</summary>
+
+![A, B, and C grade counts for each writer across 30 cases](docs/images/kernel-gym-a10-grades.png)
+
+</details>
+
 ## KernelBench interop
 
 kernel-gym challenges can be exported into [KernelBench](https://github.com/ScalingIntelligence/KernelBench)'s
