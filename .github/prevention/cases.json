@@ -1,0 +1,18 @@
+[
+  {
+    "probe": "gym.py",
+    "files": [
+      "gym/harness.py"
+    ],
+    "expected": {
+      "rejects_wrong_values": true,
+      "rejects_wrong_dtype": true
+    },
+    "advisory": [],
+    "debt": {
+      "rejects_wrong_dtype": false
+    },
+    "control": "rejects_wrong_values",
+    "rejected": false
+  }
+]
