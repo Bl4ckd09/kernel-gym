@@ -83,8 +83,9 @@ kernels need per-architecture tuning. Grades are per-GPU — rerun on your card.
 The set doubles as an eval. `python -m gym blank --out attempts/stubs` emits
 solution-stripped stubs (ground truth + spec intact, kernels removed); a model fills in
 `solution()` cold; `--solutions <dir>` grades the attempt with the same harness.
-Attempts can't lift a grade by cheating: reference/make_inputs tampering is diffed
-against the stubs, and correctness is a hard gate with fixed tolerances.
+The grader uses the registered input generators and references. It imports attempt
+modules in the grader process. Only run trusted submissions. The grader provides
+no sandbox or source comparison.
 
 Each model gets the 16 stubs cold — one shot, no GPU access, no iteration, no sight of the
 reference solutions — and four agents (by tier) fill them in. Graded on A10:
@@ -180,8 +181,14 @@ Real bugs surfaced by running on actual GPUs, kept here because they're the curr
 
 ## Grading
 
-Correctness is a hard gate (per-preset, per-dtype, with dtype-aware tolerances). Given a
-correct kernel, the grade is its **speedup over the PyTorch baseline**:
+Before timing a challenge, `bench` and `grade` check every declared preset and
+dtype, including the benchmark inputs. Each output must match the reference shape
+and dtype and pass the numerical tolerance. The `--preset` and `--dtype` flags
+select timings only. A single failed case gives every requested row for that
+challenge an F, with the failure in `detail` and missing timings recorded as JSON
+`null`. Modal stops on a failed command. Historical cards predate these checks.
+
+For a correct kernel, the grade depends on speedup over the PyTorch baseline.
 
 - **A** — meets `grade_a` (e.g. FlashAttention fwd ≥ 0.85× of `scaled_dot_product_attention`)
 - **B** — meets `grade_b`

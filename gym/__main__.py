@@ -97,15 +97,14 @@ def main() -> int:
     results = []
     for ch in picked:
         preset = args.preset or ("bench" if "bench" in ch.presets else next(iter(ch.presets)))
-        for dtype in ([dt] if dt else ch.dtypes):
-            print(f"  running {ch.id} {preset} {dtype} ...", file=sys.stderr)
-            try:
-                results.append(harness.bench(ch, preset, dtype))
-            except Exception as e:  # crashing attempt = F, keep grading the rest
-                print(f"    error: {type(e).__name__}: {e}"[:120], file=sys.stderr)
-                results.append(harness.BenchResult(
-                    ch.id, preset, str(dtype), float("nan"), float("nan"),
-                    0.0, 0.0, 0.0, 0.0, 0.0, "F"))
+        try:
+            rows = harness.bench_many(ch, preset, (dt,) if dt else ch.dtypes)
+        except ValueError as exc:
+            p.error(str(exc))
+        for row in rows:
+            if row.grade == "F":
+                print(f"  FAIL {ch.id} {row.dtype}: {row.detail}", file=sys.stderr)
+        results.extend(rows)
     print(harness.report(results, path=args.json))
     return 1 if any(r.grade == "F" for r in results) else 0
 
