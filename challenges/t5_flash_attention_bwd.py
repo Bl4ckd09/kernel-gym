@@ -151,6 +151,11 @@ def solution(q, k, v, o, do, L, delta, sm_scale, causal: bool = True):
     dv = torch.empty_like(v)
     BLOCK_M = BLOCK_N = 64
     sz, sh, sn, sd = q.stride(0), q.stride(1), q.stride(2), q.stride(3)
+    # Delta depends on the incoming gradient, so charge it to backward.
+    delta = torch.empty_like(L)
+    _bwd_preprocess[(cdiv(N_CTX, BLOCK_M), Z * H)](
+        o.contiguous(), do, delta, sz, sh, sn, sd, H, N_CTX,
+        HEAD_DIM=HEAD_DIM, BLOCK_M=BLOCK_M)
     grid_n = (cdiv(N_CTX, BLOCK_N), Z * H)
     _bwd_dkdv[grid_n](q, k, v, do, L, delta, dk, dv, sm_scale,
                       sz, sh, sn, sd, H, N_CTX,
@@ -171,6 +176,12 @@ def reference(q, k, v, o, do, L, delta, sm_scale, causal: bool = True):
     out = F.scaled_dot_product_attention(qf, kf, vf, is_causal=causal, scale=sm_scale)
     out.backward(do.float())
     return qf.grad.to(q.dtype), kf.grad.to(k.dtype), vf.grad.to(v.dtype)
+
+
+def prepare_sdpa_backward(q, k, v, o, do, L, delta, sm_scale, causal=True):
+    args = tuple(t.detach().requires_grad_() for t in (q, k, v))
+    out = F.scaled_dot_product_attention(*args, is_causal=causal, scale=sm_scale)
+    return lambda: torch.autograd.grad(out, args, do, retain_graph=True)
 
 
 def make_inputs(preset, device, dtype):
@@ -210,6 +221,7 @@ register(Challenge(
         "@archiexzzz — differentiable recompute is what makes even double-backward possible",
     ],
     make_inputs=make_inputs, reference=reference, solution=solution,
+    prepare_baseline=prepare_sdpa_backward,
     flops=_attn_bwd_flops,
     bytes=lambda i: 8 * i["q"].numel() * i["q"].element_size(),
     presets={"small": {}, "seq": {}, "bench": {}},

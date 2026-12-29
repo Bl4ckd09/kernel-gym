@@ -47,6 +47,10 @@ def reference(x: torch.Tensor, weight: torch.Tensor, eps: float = 1e-6) -> torch
     return (xf * torch.rsqrt(ms + eps)).to(x.dtype) * weight
 
 
+def native_rmsnorm(x, weight, eps=1e-6):
+    return torch.nn.functional.rms_norm(x, (x.shape[-1],), weight, eps)
+
+
 def make_inputs(preset, device, dtype):
     shapes = {"small": (128, 256), "wide": (32, 4096), "bench": (8192, 4096)}
     M, N = shapes[preset]
@@ -60,6 +64,7 @@ register(Challenge(
     description="Per-row RMS normalize + scale; fp32 sum-of-squares accumulation.",
     sources=["@tri_dao — RMSNorm is a memory-bound row reduction; fuse scale into it"],
     make_inputs=make_inputs, reference=reference, solution=solution,
+    baseline=native_rmsnorm,
     flops=lambda i: 4 * i["x"].numel(),
     bytes=lambda i: 2 * i["x"].numel() * i["x"].element_size(),
     presets={"small": {}, "wide": {}, "bench": {}},

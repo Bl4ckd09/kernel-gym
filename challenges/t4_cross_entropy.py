@@ -9,8 +9,7 @@ once and writes M floats. This is the single biggest activation-memory win in LL
 
 Notes lineage: @danielhanchen (Unsloth) — "memory-efficient fused cross-entropy that never
 materializes the full logits"; the same online-max/logsumexp trick as softmax and flash
-attention. Grade = speedup over eager F.cross_entropy (which is already fused in PyTorch,
-so beating it means a genuinely tight kernel).
+attention. The baseline uses native logits and reduces row losses in float32.
 """
 
 import torch
@@ -61,6 +60,16 @@ def reference(logits, target, reduction: str = "mean"):
     return F.cross_entropy(logits.float(), target, reduction=reduction)
 
 
+def native_ce(logits, target, reduction="mean"):
+    # Accumulate only the row losses in float32. A half sum can overflow at bench size.
+    losses = F.cross_entropy(logits, target, reduction="none").float()
+    if reduction == "mean":
+        return losses.mean()
+    if reduction == "sum":
+        return losses.sum()
+    return losses
+
+
 def make_inputs(preset, device, dtype):
     shapes = {"small": (256, 512), "vocab": (1024, 32000), "bench": (8192, 128256)}
     M, V = shapes[preset]
@@ -77,6 +86,7 @@ register(Challenge(
         "@cHHillee — logsumexp is the same online-max trick as softmax/flash",
     ],
     make_inputs=make_inputs, reference=reference, solution=solution,
+    baseline=native_ce,
     flops=lambda i: 5 * i["logits"].numel(),
     bytes=lambda i: i["logits"].numel() * i["logits"].element_size(),
     presets={"small": {}, "vocab": {}, "bench": {}},

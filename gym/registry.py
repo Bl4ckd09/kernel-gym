@@ -34,6 +34,14 @@ class Challenge:
     grade_b: float = 0.80
     grade_a: float = 1.00
 
+    prepare_baseline: Callable | None = None  # **inputs -> repeatable zero-argument timer target
+    compute_dtype: torch.dtype | None = None  # override when input math differs from output
+
+    def timed_baseline(self, inputs):
+        if self.prepare_baseline is not None:
+            return self.prepare_baseline(**inputs)
+        return lambda: self.baseline(**inputs)
+
     def __post_init__(self):
         if self.baseline is None:
             self.baseline = self.reference

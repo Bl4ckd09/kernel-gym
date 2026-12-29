@@ -65,18 +65,19 @@ modal run modal_run.py --cmd test      # just correctness
 
 ## Results
 
-Report cards live in `results/`. Reference solutions, all 51 correctness cases passing:
+No GPU run has verified the current timing method. The archived cards below
+used different baselines and an FP16 roof for INT8. Their grades describe
+those runs only. The cards also cover different numbers of cases.
 
-| GPU | grades | GPA | notes |
-|-----|--------|-----|-------|
-| A10 | 25 A / 1 B | 3.96 | fused CE 11.4×, RMSNorm 9.0×, flash bwd 8.5×, int8 GEMM at 145% of fp16 roof |
-| L4 | 23 A / 2 B / 1 C* | 3.77 | same shape of wins on half the bandwidth |
-| H100 | 19 A / 3 B / 3 C / 1 F* | 3.50 | bandwidth kernels hold 89–102% of roof; A10-tuned compute kernels fall off — int8 GEMM 0.61×, flash fwd 0.65× vs Hopper-tuned baselines |
+| Archived card | Rows | A | B | C | F |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [card-a10](results/card-a10.json) | 30 | 27 | 2 | 1 | 0 |
+| [card-h100](results/card-h100.json) | 26 | 19 | 3 | 3 | 1 |
+| [card-l4](results/card-l4.json) | 26 | 23 | 2 | 0 | 1 |
+| [card-opus48-cold-a10](results/card-opus48-cold-a10.json) | 30 | 24 | 3 | 3 | 0 |
+| [card-sonnet5-cold-a10](results/card-sonnet5-cold-a10.json) | 30 | 25 | 2 | 3 | 0 |
 
-\* the L4/H100 runs predate the split-K `reset_to_zero` fix (see below); the F is that bug, not the GPU.
-
-The cross-GPU story is the roofline story: memory-bound kernels transfer, compute-bound
-kernels need per-architecture tuning. Grades are per-GPU — rerun on your card.
+Run `python scripts/historical_cards.py` to reproduce this table.
 
 ## Cold-writing eval (blank mode)
 
@@ -87,48 +88,9 @@ The grader uses the registered input generators and references. It imports attem
 modules in the grader process. Only run trusted submissions. The grader provides
 no sandbox or source comparison.
 
-Each model gets the 16 stubs cold — one shot, no GPU access, no iteration, no sight of the
-reference solutions — and four agents (by tier) fill them in. Graded on A10:
-
-| writer | correctness | GPA | A / B / C / F |
-|--------|-------------|-----|---------------|
-| **reference** (hand-written) | 30/30 | **3.87** | 27 / 2 / 1 / 0 |
-| **Claude Sonnet 5** (cold) | 30/30 | **3.73** | 25 / 2 / 3 / 0 |
-| **Claude Opus 4.8** (cold) | 30/30 | **3.70** | 24 / 3 / 3 / 0 |
-
-The headline: **both models wrote all 16 kernels correct on the first try — zero failures**,
-including FlashAttention forward *and* backward, GQA, sliding-window (with its NaN trap),
-and MoE grouped GEMM. Cold, blind, no GPU to test against. And they land within ~0.15 GPA
-of hand-tuned reference solutions.
-
-Where the grades diverge (cases where the three differ, speedup in ×):
-
-| case | reference | Opus 4.8 | Sonnet 5 |
-|------|-----------|----------|----------|
-| GQA fwd | A (1.03) | B (1.00) | B (0.92) |
-| W4A16 | B (1.52) | C (1.36) | C (1.30) |
-| flash fwd bf16 | A (0.96) | B (0.84) | A (0.92) |
-| MoE grouped GEMM | B (0.92) | C (0.83) | C (0.39) |
-
-The gap is entirely in the two hardest quantitative kernels — W4A16 (both models missed
-the split-K trick that saves the decode shape) and MoE grouped GEMM (matching a loop of
-cuBLAS calls is the frontier; Sonnet's schedule was the weakest here). On the bandwidth
-kernels and even the flash-attention pair, cold model output is at or near hand-tuned. In
-earlier runs Opus *beat* the reference on RoPE, LayerNorm backward, and FlashAttention
-backward — the models aren't just reproducing textbook kernels, they're finding wins.
-
-### A10 results charts
-
-![Cold eval leaderboard with GPA and cases passed for each writer](docs/images/kernel-gym-a10-leaderboard-chart.png)
-
-![Speed relative to the baseline for four A10 kernel cases](docs/images/kernel-gym-a10-speed.png)
-
-<details>
-<summary>Grade breakdown by writer</summary>
-
-![A, B, and C grade counts for each writer across 30 cases](docs/images/kernel-gym-a10-grades.png)
-
-</details>
+The [archived attempts](attempts/) and [charts](docs/images/) predate the
+current correctness and timing checks. The archived grade counts above do
+not establish which submissions pass the current grader.
 
 ## KernelBench interop
 
@@ -159,7 +121,7 @@ across levels 1 / 2 / 3.
 
 **How the two harnesses relate.** They measure complementary things. kernel-gym grades
 *speedup vs. the PyTorch baseline* (`reference` or a stated `baseline`, e.g. cuBLAS matmul,
-SDPA flash attention, fused CE) **plus an empirical roofline** (achieved GB/s, TFLOPS,
+SDPA flash attention, eager cross-entropy) **plus an empirical roofline** (achieved GB/s, TFLOPS,
 arithmetic intensity, % of the peaks measured on your GPU) on a small hand-picked ladder.
 KernelBench grades *speedup vs. eager PyTorch* over its 250-task suite (the target named in
 `NOTES.md`, where CUDA-L1 reported 17.7× avg / 449× max). Exporting lets the same kernels be
@@ -195,10 +157,26 @@ For a correct kernel, the grade depends on speedup over the PyTorch baseline.
 - **C** — correct but below the bar
 - **F** — incorrect
 
-The bench also reports achieved GB/s, TFLOPS, arithmetic intensity, and **% of the
-empirical roofline** — peaks are measured on *your* GPU (a copy kernel for bandwidth, a big
-matmul for fp16 FLOPS), not read off a spec sheet, so "70% of roofline" means 70% of what
-the silicon in front of you actually delivers.
+The timer uses Triton's `do_bench` with 25 ms of warmup and 100 ms of
+measurement per function. Speedup divides the baseline median by the candidate
+median. Inputs use seed 0. JSON rows record the baseline function, GPU and
+measured peaks under methodology `native-median-v2`.
+
+The FP32 correctness references stay outside the timer. LayerNorm and attention
+prepare the PyTorch forward graph once and time repeated backward calls without
+accumulating gradients. The shipped attention kernel computes its row correction
+during backward. Cross-entropy uses the input dtype and reduces row losses in FP32.
+RMSNorm uses PyTorch's native operator. RoPE uses the input dtype.
+
+INT8 GEMM competes against a dense FP16 matmul with both operands dequantized
+before timing. This compares two inference paths with different precision.
+W4A16 also uses prepared FP16 weights. Neither comparison includes quantization.
+
+The empirical roof is the smaller of the measured compute rate and the copy
+bandwidth times arithmetic intensity. The compute probe uses the device and
+compute dtype of the challenge. INT8 uses `torch._int_mm` with INT32 accumulation.
+A failed probe fails the row. Rates above 100% mean the kernel exceeded this
+calibration. The JSON field `achieved_tflops` holds TOPS for INT8.
 
 ## How it was built
 
