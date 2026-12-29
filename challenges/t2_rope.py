@@ -70,6 +70,13 @@ def reference(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Te
     return torch.cat([o1, o2], dim=-1).to(x.dtype)
 
 
+def native_rope(x, cos, sin):
+    left, right = x.chunk(2, dim=-1)
+    c = cos[..., :left.size(-1)].unsqueeze(2)
+    s = sin[..., :left.size(-1)].unsqueeze(2)
+    return torch.cat((left * c - right * s, left * s + right * c), dim=-1)
+
+
 def make_inputs(preset, device, dtype):
     shapes = {"small": (2, 16, 4, 64), "long": (1, 2048, 8, 128), "bench": (4, 4096, 32, 128)}
     B, S, H, D = shapes[preset]
@@ -88,6 +95,7 @@ register(Challenge(
     description="Rotate-half RoPE on Q/K head vectors in one pass; cos/sin streamed per row.",
     sources=["@UnslothAI — fused RoPE Triton kernels, 3x faster training, -30% VRAM"],
     make_inputs=make_inputs, reference=reference, solution=solution,
+    baseline=native_rope,
     flops=lambda i: 6 * i["x"].numel(),
     bytes=lambda i: 2 * i["x"].numel() * i["x"].element_size(),
     presets={"small": {}, "long": {}, "bench": {}},

@@ -14,7 +14,7 @@ from gym import __main__ as cli
 @pytest.fixture
 def challenge(monkeypatch):
     monkeypatch.setattr(harness, "_dev", lambda: torch.device("cpu"))
-    monkeypatch.setattr(harness, "measured_peaks", lambda device: (100, 10))
+    monkeypatch.setattr(harness, "measured_peaks", lambda device, dtype: (100, 10))
     return Challenge(
         id="toy", name="identity", tier=1, description="", sources=[],
         presets={"small": {}, "odd": {}, "bench": {}},

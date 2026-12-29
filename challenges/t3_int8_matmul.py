@@ -84,11 +84,10 @@ def reference(xq, wq, xs, ws):
     return (acc * xs[:, None] * ws[None, :]).to(torch.float16)
 
 
-def _baseline_fp16(xq, wq, xs, ws):
-    # what int8 is competing against: a plain fp16 matmul of the dequantized operands
-    a = xq.float() * xs[:, None]
-    b = wq.float() * ws[None, :]
-    return (a.half() @ b.half())
+def prepare_fp16_gemm(xq, wq, xs, ws):
+    a = (xq.float() * xs[:, None]).half()
+    b = (wq.float() * ws[None, :]).half()
+    return lambda: a @ b
 
 
 def make_inputs(preset, device, dtype):
@@ -109,9 +108,10 @@ register(Challenge(
         "@prajdabre — per-row/per-column scales beat per-tensor on outlier-heavy inputs",
     ],
     make_inputs=make_inputs, reference=reference, solution=solution,
-    baseline=_baseline_fp16,
+    prepare_baseline=prepare_fp16_gemm, compute_dtype=torch.int8,
     flops=lambda i: 2 * i["xq"].shape[0] * i["wq"].shape[1] * i["xq"].shape[1],
     bytes=lambda i: i["xq"].numel() + i["wq"].numel()
+                    + i["xs"].nbytes + i["ws"].nbytes
                     + 2 * i["xq"].shape[0] * i["wq"].shape[1],
     presets={"square": {}, "odd": {}, "bench": {}},
     dtypes=(torch.float16,),

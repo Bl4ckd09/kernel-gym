@@ -92,6 +92,14 @@ def reference(dy, x, weight, mean, rstd):
     return xf.grad.to(x.dtype), w.grad.to(weight.dtype), b.grad.to(weight.dtype)
 
 
+def prepare_layernorm_backward(dy, x, weight, mean, rstd):
+    x = x.detach().requires_grad_()
+    w = weight.detach().requires_grad_()
+    b = torch.zeros_like(w, requires_grad=True)
+    y = F.layer_norm(x, (x.shape[-1],), w, b, eps=1e-5)
+    return lambda: torch.autograd.grad(y, (x, w, b), dy, retain_graph=True)
+
+
 def make_inputs(preset, device, dtype):
     shapes = {"small": (128, 256), "wide": (64, 4096), "bench": (8192, 4096)}
     M, N = shapes[preset]
@@ -112,6 +120,7 @@ register(Challenge(
         "@cloneofsimo — the backward pass is the hard, rarely-done part",
     ],
     make_inputs=make_inputs, reference=reference, solution=solution,
+    prepare_baseline=prepare_layernorm_backward,
     flops=lambda i: 20 * i["x"].numel(),
     bytes=lambda i: 4 * i["x"].numel() * i["x"].element_size(),
     presets={"small": {}, "wide": {}, "bench": {}},

@@ -12,5 +12,6 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install "torch" --index-url https://download.pytorch.org/whl/cpu
       - run: python -m pip install pytest tabulate
-      - run: python -m pytest tests/test_reference_cpu.py tests/test_grading.py -q
+      - run: python -m pytest tests/ -q
+      - run: python scripts/check_mutations.py
       - run: python -m gym lint t1.01

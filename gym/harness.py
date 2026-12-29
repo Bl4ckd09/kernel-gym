@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import math
+from functools import lru_cache
 import statistics
 from dataclasses import dataclass, asdict
 
@@ -79,36 +81,55 @@ class BenchResult:
     baseline_ms: float | None
     speedup: float
     achieved_gbps: float
-    achieved_tflops: float
+    achieved_tflops: float  # legacy field name, TOPS for integer kernels
     pct_roof: float          # achieved vs roofline ceiling for this AI
     arithmetic_intensity: float
     grade: str
     detail: str = ""
+    baseline_name: str = ""
+    compute_dtype: str = ""
+    peak_gbps: float = 0.
+    peak_tops: float = 0.
+    gpu: str = ""
+    methodology: str = "native-median-v2"
 
 
 def _bench_fn(fn, **inputs) -> float:
     from triton.testing import do_bench
-    return do_bench(lambda: fn(**inputs), warmup=25, rep=100)
+    ms = do_bench(lambda: fn(**inputs), warmup=25, rep=100, return_mode="median")
+    if not math.isfinite(ms) or ms <= 0:
+        raise ValueError(f"invalid median timing: {ms}")
+    return ms
 
 
-_PEAKS: dict[str, float] = {}
+def _peak_matmul(device, dtype, size):
+    if dtype == torch.int8:
+        # Match the tensor core operation, including int32 accumulation.
+        a = torch.randint(-127, 128, (size, size), device=device, dtype=dtype)
+        b = torch.randint(-127, 128, (size, size), device=device, dtype=dtype).T
+        return lambda: torch._int_mm(a, b)
+    a = torch.randn(size, size, device=device, dtype=dtype)
+    b = torch.randn_like(a)
+    return lambda: a @ b
 
 
-def measured_peaks(device) -> tuple[float, float]:
-    """Empirical (bandwidth GB/s, fp16 TFLOPS) so rooflines don't rely on spec sheets."""
-    if _PEAKS:
-        return _PEAKS["bw"], _PEAKS["flops"]
-    from triton.testing import do_bench
-    x = torch.empty(1 << 28, device=device, dtype=torch.float16)  # 512 MB
-    y = torch.empty_like(x)
-    ms = do_bench(lambda: y.copy_(x), warmup=10, rep=50)
-    bw = 2 * x.numel() * x.element_size() / (ms * 1e-3) / 1e9
-    a = torch.randn(8192, 8192, device=device, dtype=torch.float16)
-    b = torch.randn(8192, 8192, device=device, dtype=torch.float16)
-    ms = do_bench(lambda: a @ b, warmup=10, rep=50)
-    fl = 2 * 8192**3 / (ms * 1e-3) / 1e12
-    _PEAKS.update(bw=bw, flops=fl)
-    return bw, fl
+@lru_cache(maxsize=None)
+def _calibrate(device, dtype):
+    with torch.cuda.device(device):
+        x = torch.empty(1 << 28, device=device, dtype=torch.float16)
+        y = torch.empty_like(x)
+        bw = 2 * x.nbytes / _bench_fn(lambda: y.copy_(x)) / 1e6
+        del x, y
+        size = 8192
+        ms = _bench_fn(_peak_matmul(device, dtype, size))
+        return bw, 2 * size**3 / ms / 1e9
+
+
+def measured_peaks(device, dtype):
+    """Empirical GB/s and TOPS. Never substitute fp16 for an unavailable int8 probe."""
+    if device.index is None:
+        device = torch.device("cuda", torch.cuda.current_device())
+    return _calibrate(device, dtype)
 
 
 def bench(ch: Challenge, preset: str, dtype: torch.dtype) -> BenchResult:
@@ -150,14 +171,15 @@ def _time_case(ch: Challenge, preset: str, dtype: torch.dtype) -> BenchResult:
     torch.manual_seed(0)
     inputs = ch.make_inputs(preset, device, dtype)
     t_ms = _bench_fn(ch.solution, **inputs)
-    b_ms = _bench_fn(ch.baseline, **inputs)
+    b_ms = _bench_fn(ch.timed_baseline(inputs))
     speedup = b_ms / t_ms
 
     fl, by = ch.flops(inputs), ch.bytes(inputs)
     gbps = by / (t_ms * 1e-3) / 1e9
     tflops = fl / (t_ms * 1e-3) / 1e12
     ai = fl / max(by, 1.0)
-    peak_bw, peak_fl = measured_peaks(device)
+    compute = ch.compute_dtype or dtype
+    peak_bw, peak_fl = measured_peaks(device, compute)
     roof_tflops = min(peak_fl, ai * peak_bw / 1e3)  # GB/s * flop/byte -> GFLOPS -> TFLOPS
     pct = (tflops / roof_tflops * 100) if roof_tflops > 0 else 0.0
 
@@ -167,7 +189,10 @@ def _time_case(ch: Challenge, preset: str, dtype: torch.dtype) -> BenchResult:
     if speedup >= ch.grade_a:
         grade = "A"
     return BenchResult(ch.id, preset, str(dtype), t_ms, b_ms, speedup,
-                       gbps, tflops, pct, ai, grade)
+                       gbps, tflops, pct, ai, grade,
+                       baseline_name=(ch.prepare_baseline or ch.baseline).__name__,
+                       compute_dtype=str(compute), peak_gbps=peak_bw, peak_tops=peak_fl,
+                       gpu=torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu")
 
 
 # ---------------------------------------------------------------- report card
@@ -183,7 +208,7 @@ def report(results: list[BenchResult], path: str | None = None) -> str:
              f"{r.achieved_gbps:.0f}", f"{r.achieved_tflops:.1f}",
              f"{r.pct_roof:.0f}%", r.grade] for r in results]
     table = tabulate(rows, headers=["id", "preset", "dtype", "triton ms", "base ms",
-                                    "speedup", "GB/s", "TFLOPS", "%roof", "grade"])
+                                    "speedup", "GB/s", "TOPS", "%roof", "grade"])
     grades = [r.grade for r in results]
     gpa = statistics.mean({"F": 0, "C": 2, "B": 3, "A": 4}[g] for g in grades) if grades else 0
     summary = f"\n{len(grades)} runs — A:{grades.count('A')} B:{grades.count('B')} " \
