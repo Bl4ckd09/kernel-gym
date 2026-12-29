@@ -9,9 +9,7 @@
       "rejects_wrong_dtype": true
     },
     "advisory": [],
-    "debt": {
-      "rejects_wrong_dtype": false
-    },
+    "debt": {},
     "control": "rejects_wrong_values",
     "rejected": false
   }

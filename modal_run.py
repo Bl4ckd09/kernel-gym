@@ -11,6 +11,9 @@ installs torch (which bundles a working Triton on Linux), runs, and tears down.
 
 import os
 import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import modal
 
@@ -22,7 +25,7 @@ image = (
     modal.Image.debian_slim(python_version="3.11")
     .pip_install("torch", "pytest", "tabulate", "numpy")
     .add_local_dir(
-        "/Users/sunhwang/kernel-gym",
+        str(Path(__file__).resolve().parent),
         remote_path=REPO,
         ignore=["**/.venv/**", "**/.git/**", "**/__pycache__/**", "**/*.pyc",
                 "**/.pytest_cache/**", "*.json"],
@@ -32,10 +35,24 @@ image = (
 app = modal.App("kernel-gym", image=image)
 
 
-def _sh(cmd: str) -> int:
-    print(f"\n\033[1m$ {cmd}\033[0m", flush=True)
-    r = subprocess.run(cmd, shell=True, cwd=REPO)
-    return r.returncode
+def run_checks(cmd, solutions):
+    if cmd not in {"all", "cpu", "test", "grade"}:
+        raise ValueError(f"Unknown command: {cmd}")
+    sol = ["--solutions", solutions] if solutions else []
+
+    def invoke(*args):
+        subprocess.run([sys.executable, "-m", *args], cwd=REPO, check=True)
+
+    if cmd in ("all", "cpu"):
+        invoke("pytest", "tests/test_reference_cpu.py", "-q")
+    if cmd in ("all", "test"):
+        invoke("gym", "test", *sol)
+    if cmd in ("all", "grade"):
+        with TemporaryDirectory() as folder:
+            card = Path(folder) / "card.json"
+            invoke("gym", "grade", "--json", str(card), *sol)
+            return card.read_text(encoding="utf-8")
+    return None
 
 
 @app.function(gpu=GPU, timeout=2400)
@@ -49,19 +66,7 @@ def run(cmd: str = "all", solutions: str = ""):
     except Exception as e:
         print(f"triton import failed: {e}", flush=True)
 
-    sol = f" --solutions {solutions}" if solutions else ""
-    if cmd in ("all", "cpu") and not solutions:
-        _sh("python -m pytest tests/test_reference_cpu.py -q")
-    if cmd in ("all", "test"):
-        _sh(f"python -m gym test{sol}")
-    if cmd in ("all", "grade"):
-        _sh(f"python -m gym grade --json /root/card.json{sol}")
-
-    try:
-        with open("/root/card.json") as f:
-            return f.read()
-    except FileNotFoundError:
-        return None
+    return run_checks(cmd, solutions)
 
 
 @app.local_entrypoint()
